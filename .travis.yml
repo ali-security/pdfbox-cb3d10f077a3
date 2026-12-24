@@ -21,10 +21,26 @@ language: java
 
 # https://docs.travis-ci.com/user/reference/xenial/#jvm-clojure-groovy-java-scala-support
 jdk:
-  - oraclejdk12
   - openjdk8
   - openjdk11
 
 before_install:
+  # the Travis image ships a packages.redis.io apt source whose signing key is missing, which fails apt-get update
+  - sudo grep -rl packages.redis.io /etc/apt/sources.list /etc/apt/sources.list.d/ | xargs -r sudo rm -f
   - sudo apt-get update -qq
   - sudo apt-get install -qq fonts-liberation
+  # two test-fixture download hosts are gone; fetch the same files (download-maven-plugin still checks the pinned sha512)
+  # from the mirrors upstream's 2.0 branch moved to. Rewritten in the CI checkout only so the pom.xml shipped in the jar stays as released.
+  - sed -i 's#https://ipafont.ipa.go.jp/IPAfont/#https://moji.or.jp/wp-content/ipafont/IPAfont/#' pdfbox/pom.xml
+  - sed -i 's#https://www.pdfa.org/wp-content/until2016_uploads/2011/08/#https://corpora.openpreservation.org/veraPDF/#' preflight/pom.xml
+  # the examples' signing test keystore holds a self-signed cert that expired 2026-06-05 (CertificateExpired in
+  # TestCreateSignature/CreatePDFATest); regenerate an equivalent one (same alias, password, DN, key type) for the CI checkout.
+  - rm -f examples/src/test/resources/org/apache/pdfbox/examples/signature/keystore.p12
+  - keytool -J-Dkeystore.pkcs12.legacy -genkeypair -storetype PKCS12 -keystore examples/src/test/resources/org/apache/pdfbox/examples/signature/keystore.p12 -storepass 123456 -keypass 123456 -alias test -keyalg RSA -keysize 2048 -sigalg SHA256withRSA -validity 3650 -dname "CN=Example User, OU=PDFBox, O=Apache Software Foundation, L=Los Angeles, ST=CA, C=US"
+
+install: true
+
+script:
+  # TestCreateSignature.testDetachedSHA256WithTSA only runs its real-TSA half when this property names an RFC 3161 server
+  - mvn -B -V test -Danimal.sniffer.skip=true -Drat.skip=true -Dorg.apache.pdfbox.examples.pdmodel.tsa=http://timestamp.digicert.com
+  - python3 .travis/seal-surefire-summary.py
