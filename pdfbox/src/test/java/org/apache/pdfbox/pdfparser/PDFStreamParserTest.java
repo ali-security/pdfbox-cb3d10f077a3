@@ -20,6 +20,10 @@ import java.util.List;
 import junit.framework.TestCase;
 import org.apache.pdfbox.contentstream.operator.Operator;
 import org.apache.pdfbox.contentstream.operator.OperatorName;
+import org.apache.pdfbox.cos.COSArray;
+import org.apache.pdfbox.cos.COSBase;
+import org.apache.pdfbox.cos.COSDictionary;
+import org.apache.pdfbox.cos.COSName;
 
 import static org.junit.Assert.assertArrayEquals;
 
@@ -85,6 +89,44 @@ public class PDFStreamParserTest extends TestCase
         testInlineImage2ops("ID\n12EI5EI        Q   ", "12EI5", "Q");
         testInlineImage2ops("ID\n12EI5EI         Q   ", "12EI5", "Q");
         testInlineImage2ops("ID\n12EI5EI          Q   ", "12EI5", "Q");
+    }
+
+    /**
+     * PDFBOX-5190 (CVE-2021-31812): a corrupt array element which is followed by another array
+     * must not lead to an unbounded recursion (StackOverflowError) when parsing a deeply nested
+     * array.
+     *
+     * @throws IOException
+     */
+    public void testCorruptArrayElementFollowedByArray() throws IOException
+    {
+        // object reference without object and generation number
+        testCorruptNestedArray("[R");
+        // object reference without generation number
+        testCorruptNestedArray("[1 R");
+        // unknown token
+        testCorruptNestedArray("[x");
+    }
+
+    // checks whether a dictionary holding a deeply nested corrupt array is parsed without recursing
+    // into every nested array, and whether the following operator is still found
+    private void testCorruptNestedArray(String corruptElement) throws IOException
+    {
+        StringBuilder sb = new StringBuilder("<< /Key ");
+        for (int i = 0; i < 100000; i++)
+        {
+            sb.append(corruptElement);
+        }
+        sb.append(" >> Q");
+        List<Object> tokens = parseTokenString(sb.toString());
+
+        assertEquals(2, tokens.size());
+
+        COSBase value = ((COSDictionary) tokens.get(0)).getDictionaryObject(COSName.getPDFName("Key"));
+        assertTrue(value instanceof COSArray);
+        assertEquals(0, ((COSArray) value).size());
+
+        assertEquals("Q", ((Operator) tokens.get(1)).getName());
     }
 
     // checks whether there are two operators, one inline image and the named operator

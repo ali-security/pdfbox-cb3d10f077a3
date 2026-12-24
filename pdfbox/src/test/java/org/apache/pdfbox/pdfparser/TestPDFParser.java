@@ -23,6 +23,7 @@ package org.apache.pdfbox.pdfparser;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -30,7 +31,10 @@ import java.io.FilenameFilter;
 import java.io.IOException;
 import java.net.URISyntaxException;
 
+import org.apache.pdfbox.cos.COSArray;
+import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.cos.COSDocument;
+import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.io.MemoryUsageSetting;
 import org.apache.pdfbox.io.RandomAccessBufferedFileInputStream;
 import org.apache.pdfbox.io.RandomAccessRead;
@@ -40,6 +44,7 @@ import org.apache.pdfbox.pdmodel.PDDocumentInformation;
 import org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDDocumentOutline;
 import org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem;
 import org.apache.pdfbox.rendering.PDFRenderer;
+import org.apache.pdfbox.util.Charsets;
 import org.apache.pdfbox.util.DateConverter;
 import org.junit.Before;
 import org.junit.Test;
@@ -361,6 +366,78 @@ public class TestPDFParser
         PDDocument doc = PDDocument.load(new File(TARGETPDFDIR, "PDFBOX-4490.pdf"));
         assertEquals(3, doc.getNumberOfPages());
         doc.close();
+    }
+
+    /**
+     * PDFBOX-5190 (CVE-2021-31812): loading a file with a deeply nested array whose elements are
+     * corrupt object references must not end in a stack overflow. The parser has to stop reading
+     * the corrupt array instead of recursing into each following nested array.
+     *
+     * @throws IOException
+     */
+    @Test
+    public void testPDFBox5190CorruptArrayElementFollowedByArray() throws IOException
+    {
+        StringBuilder corrupt = new StringBuilder();
+        for (int i = 0; i < 100000; i++)
+        {
+            corrupt.append("[R");
+        }
+        PDDocument doc = PDDocument.load(createPDFWithCatalogEntry("/Corrupt " + corrupt));
+        COSBase value = doc.getDocumentCatalog().getCOSObject()
+                .getDictionaryObject(COSName.getPDFName("Corrupt"));
+        assertTrue(value instanceof COSArray);
+        assertEquals(0, ((COSArray) value).size());
+        assertEquals(0, doc.getNumberOfPages());
+        doc.close();
+    }
+
+    /**
+     * PDFBOX-5163: loading a file with a deeply nested array whose elements are corrupt
+     * dictionaries must not end in a stack overflow. The parser has to stop reading a dictionary
+     * as soon as a value can't be read so that the surrounding array ends as well.
+     *
+     * @throws IOException
+     */
+    @Test
+    public void testPDFBox5163CorruptDictionaryInNestedArray() throws IOException
+    {
+        StringBuilder corrupt = new StringBuilder();
+        for (int i = 0; i < 100000; i++)
+        {
+            corrupt.append("[<</A endobj");
+        }
+        PDDocument doc = PDDocument.load(createPDFWithCatalogEntry("/Corrupt " + corrupt));
+        COSBase value = doc.getDocumentCatalog().getCOSObject()
+                .getDictionaryObject(COSName.getPDFName("Corrupt"));
+        assertTrue(value instanceof COSArray);
+        assertEquals(1, ((COSArray) value).size());
+        assertEquals(0, doc.getNumberOfPages());
+        doc.close();
+    }
+
+    /**
+     * Create a minimal PDF with a valid cross reference table whose catalog contains the given
+     * additional entry.
+     */
+    private static byte[] createPDFWithCatalogEntry(String catalogEntry)
+    {
+        String header = "%PDF-1.4\n";
+        String catalog = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R " + catalogEntry
+                + " >>\nendobj\n";
+        String pages = "2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n";
+        int catalogOffset = header.length();
+        int pagesOffset = catalogOffset + catalog.length();
+        int xrefOffset = pagesOffset + pages.length();
+        StringBuilder pdf = new StringBuilder();
+        pdf.append(header).append(catalog).append(pages);
+        pdf.append("xref\n0 3\n");
+        pdf.append("0000000000 65535 f \n");
+        pdf.append(String.format("%010d 00000 n \n", catalogOffset));
+        pdf.append(String.format("%010d 00000 n \n", pagesOffset));
+        pdf.append("trailer\n<< /Size 3 /Root 1 0 R >>\n");
+        pdf.append("startxref\n").append(xrefOffset).append("\n%%EOF\n");
+        return pdf.toString().getBytes(Charsets.US_ASCII);
     }
 
     private void executeParserTest(RandomAccessRead source, MemoryUsageSetting memUsageSetting) throws IOException
