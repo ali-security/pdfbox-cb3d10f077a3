@@ -24,6 +24,7 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.cos.COSDocument;
+import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.cos.COSObject;
 import org.apache.pdfbox.cos.COSStream;
 
@@ -73,10 +74,18 @@ public class PDFObjectStreamParser extends BaseParser
             {
                 throw new IOException("/N entry missing in object stream");
             }
-            List<Long> objectNumbers = new ArrayList<Long>( numberOfObjects );
-            streamObjects = new ArrayList<COSObject>( numberOfObjects );
+            int firstObject = stream.getInt(COSName.FIRST);
+            // don't trust /N for preallocation, it may be way too large
+            List<Long> objectNumbers = new ArrayList<Long>();
+            streamObjects = new ArrayList<COSObject>();
+            long firstObjectPosition = seqSource.getPosition() + firstObject - 1;
             for( int i=0; i<numberOfObjects; i++ )
             {
+                // don't read beyond the part of the stream reserved for the object numbers
+                if (firstObject > 0 && seqSource.getPosition() >= firstObjectPosition)
+                {
+                    break;
+                }
                 long objectNumber = readObjectNumber();
                 // skip offset
                 readLong();
