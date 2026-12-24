@@ -18,9 +18,8 @@ package org.apache.pdfbox.pdfparser;
 
 import java.io.IOException;
 
-import java.util.ArrayList;
 import java.util.Iterator;
-import java.util.List;
+import java.util.NoSuchElementException;
 
 import org.apache.pdfbox.cos.COSArray;
 import org.apache.pdfbox.cos.COSBase;
@@ -70,6 +69,11 @@ public class PDFXrefStreamParser extends BaseParser
         {
             throw new IOException("/W array is missing in Xref stream");
         }
+        if (wArray.size() != 3)
+        {
+            throw new IOException(
+                    "Wrong number of values for /W array in XRef: " + wArray.size());
+        }
 
         COSArray indexArray = stream.getCOSArray(COSName.INDEX);
         if (indexArray == null)
@@ -80,36 +84,13 @@ public class PDFXrefStreamParser extends BaseParser
             indexArray.add(COSInteger.get(stream.getInt(COSName.SIZE, 0)));
         }
 
-        List<Long> objNums = new ArrayList<Long>();
-
-        /*
-         * Populates objNums with all object numbers available
-         */
-        Iterator<COSBase> indexIter = indexArray.iterator();
-        while (indexIter.hasNext())
+        if (indexArray.size() % 2 == 1)
         {
-            COSBase base = indexIter.next();
-            if (!(base instanceof COSInteger))
-            {
-                throw new IOException("Xref stream must have integer in /Index array");
-            }
-            long objID = ((COSInteger) base).longValue();
-            if (!indexIter.hasNext())
-            {
-                break;
-            }
-            base = indexIter.next();
-            if (!(base instanceof COSInteger))
-            {
-                throw new IOException("Xref stream must have integer in /Index array");
-            }
-            int size = ((COSInteger) base).intValue();
-            for (int i = 0; i < size; i++)
-            {
-                objNums.add(objID + i);
-            }
+            throw new IOException(
+                    "Wrong number of values for /Index array in XRef: " + indexArray.size());
         }
-        Iterator<Long> objIter = objNums.iterator();
+        // create an Iterator for all object numbers using the index array
+        ObjectNumbers objectNumbers = new ObjectNumbers(indexArray);
         /*
          * Calculating the size of the line in bytes
          */
@@ -118,7 +99,7 @@ public class PDFXrefStreamParser extends BaseParser
         int w2 = wArray.getInt(2, 0);
         int lineSize = w0 + w1 + w2;
 
-        while (!seqSource.isEOF() && objIter.hasNext())
+        while (!seqSource.isEOF() && objectNumbers.hasNext())
         {
             byte[] currLine = new byte[lineSize];
             seqSource.read(currLine);
@@ -143,7 +124,7 @@ public class PDFXrefStreamParser extends BaseParser
                 }
             }
             //Need to remember the current objID
-            Long objID = objIter.next();
+            long objID = objectNumbers.next();
             /*
              * 3 different types of entries.
              */
@@ -191,5 +172,79 @@ public class PDFXrefStreamParser extends BaseParser
                     break;
             }
         }
+    }
+
+    private static class ObjectNumbers implements Iterator<Long>
+    {
+        private final long[] start;
+        private final long[] end;
+        private int currentRange = 0;
+        private long currentEnd = 0;
+        private long currentNumber = 0;
+
+        private ObjectNumbers(COSArray indexArray) throws IOException
+        {
+            start = new long[indexArray.size() / 2];
+            end = new long[start.length];
+            int counter = 0;
+            Iterator<COSBase> indexIter = indexArray.iterator();
+            while (indexIter.hasNext())
+            {
+                COSBase base = indexIter.next();
+                if (!(base instanceof COSInteger))
+                {
+                    throw new IOException("Xref stream must have integer in /Index array");
+                }
+                long startValue = ((COSInteger) base).longValue();
+                if (!indexIter.hasNext())
+                {
+                    break;
+                }
+                base = indexIter.next();
+                if (!(base instanceof COSInteger))
+                {
+                    throw new IOException("Xref stream must have integer in /Index array");
+                }
+                long sizeValue = ((COSInteger) base).longValue();
+                start[counter] = startValue;
+                end[counter] = startValue + sizeValue;
+                counter++;
+            }
+            currentNumber = start[0];
+            currentEnd = end[0];
+        }
+
+        @Override
+        public boolean hasNext()
+        {
+            if (start.length == 1)
+            {
+                return currentNumber < currentEnd;
+            }
+            return currentRange < start.length - 1 || currentNumber < currentEnd;
+        }
+
+        @Override
+        public Long next()
+        {
+            if (currentNumber < currentEnd)
+            {
+                return currentNumber++;
+            }
+            if (currentRange >= start.length - 1)
+            {
+                throw new NoSuchElementException();
+            }
+            currentNumber = start[++currentRange];
+            currentEnd = end[currentRange];
+            return currentNumber++;
+        }
+
+        @Override
+        public void remove()
+        {
+            throw new UnsupportedOperationException();
+        }
+
     }
 }
